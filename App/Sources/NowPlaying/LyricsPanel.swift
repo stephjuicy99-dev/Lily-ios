@@ -202,7 +202,7 @@ private struct LyricsLines: View {
 
 /// The line being sung, polled while playing and on a seek, which may come while paused; reported
 /// only when it changes, so the lines redraw once a line rather than every frame.
-private struct LyricClock: View {
+struct LyricClock: View {
     let lyrics: Lyrics
     let offset: Double
     let changed: (Int?) -> Void

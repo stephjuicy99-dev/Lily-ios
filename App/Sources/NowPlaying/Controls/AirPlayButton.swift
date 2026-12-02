@@ -10,7 +10,7 @@ struct AirPlayButton: View {
     }
 }
 
-private struct RoutePicker: UIViewRepresentable {
+struct RoutePicker: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
         picker.tintColor = .clear

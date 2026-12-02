@@ -9,6 +9,8 @@ struct BarSlider: View {
     var buffered = 0.0
     /// Read by VoiceOver in place of the percentage.
     var valueText: String?
+    /// The bar's own height, thicker on the cover layout
+    var thickness: CGFloat = BarSlider.barHeight
     let changed: (Double) -> Void
     let committed: (Double) -> Void
 
@@ -40,7 +42,7 @@ struct BarSlider: View {
                 // Scaled rather than resized, so a moving bar never lays out.
                 .scaleEffect(x: shown, anchor: .leading)
         }
-        .frame(height: Self.barHeight)
+        .frame(height: thickness)
         // So a slider that does nothing doesn't look as if it would.
         .opacity(isEnabled ? 1 : 0.4)
         .animation(Theme.fast, value: isEnabled)

@@ -3,6 +3,8 @@ import YTMCore
 
 /// Polled four times a second, a drag seeks only once let go
 struct Scrubber: View {
+    var thickness: CGFloat = BarSlider.barHeight
+
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
     /// Where the bar is being dragged to, as a fraction of the song.
@@ -20,6 +22,7 @@ struct Scrubber: View {
                     value: length > 0 ? position / length : 0,
                     buffered: player.bufferedFraction,
                     valueText: String(localized: "\(played) of \(total)"),
+                    thickness: thickness,
                     changed: { scrubbing = $0 }
                 ) { fraction in
                     player.seek(to: fraction * length)
@@ -39,7 +42,7 @@ struct Scrubber: View {
         }
         // Down to the top of the track, as its translucency would show an overlap
         .background(alignment: .top) {
-            ReplayCurveView().frame(height: (BarSlider.touchHeight - BarSlider.barHeight) / 2)
+            ReplayCurveView().frame(height: (BarSlider.touchHeight - thickness) / 2)
         }
     }
 }

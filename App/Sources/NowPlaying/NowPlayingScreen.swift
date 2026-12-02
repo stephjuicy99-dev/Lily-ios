@@ -44,7 +44,7 @@ struct NowPlayingScreen: View {
                     NowPlayingTopBar(track: track, open: select)
                     sideBySide(track)
                 } else {
-                    NowPlayingTopBar(track: track, overClip: tallMotionShown, open: show)
+                    CoverGrabber()
                     pager(track)
                 }
             }
@@ -62,10 +62,16 @@ struct NowPlayingScreen: View {
             if $1 == .stand { tab = .upNext }
         }
         // The clip is dark or bright whatever the look, so the bar and status bar over it are light, as in Apple Music.
-        .preferredColorScheme(tallMotionShown ? .dark : app.theme.colorScheme)
+        .preferredColorScheme(coverShown ? .dark : app.theme.colorScheme)
         .background {
             NowPlayingBackground()
             ZStack {
+                // A song with no moving cover gets its still one the same way, full width and fading out below.
+                if tallClip == nil, coverLayout, let url = app.player.current?.thumbnail {
+                    TallStill(url: url, active: coverShown)
+                        .id(url)
+                        .transition(.opacity)
+                }
                 if let tallClip {
                     // By source, so another's crossfades in place rather than through the still.
                     TallMotion(clip: tallClip, active: tallMotionShown, onPage: page == .artwork)
@@ -74,6 +80,7 @@ struct NowPlayingScreen: View {
                 }
             }
             .animation(MotionArtworkView.fade, value: tallClip?.id)
+            .animation(MotionArtworkView.fade, value: app.player.current?.thumbnail)
         }
         // On the panel, or stood lyrics, a pull down goes back to the artwork rather than closing the screen.
         .interactiveDismissDisabled((page == .panel && layout != .sideBySide) || (layout == .stand && lyricsShown))
@@ -86,7 +93,8 @@ struct NowPlayingScreen: View {
             app.player.showsLyrics = false
         }
         // Here, as folding swaps lyrics views in no set order, off once locked as the screen stays up
-        .onChange(of: lyricsShown && scenePhase != .background, initial: true) { app.player.showsLyrics = $1 }
+        // The cover layout's lyric line needs them loaded too.
+        .onChange(of: (lyricsShown || lyricPreviewShown) && scenePhase != .background, initial: true) { app.player.showsLyrics = $1 }
         .modifier(FoldToScrub(isSideBySide: layout == .sideBySide))
     }
 
@@ -103,6 +111,20 @@ struct NowPlayingScreen: View {
 
     private var tallMotionShown: Bool {
         tallClip != nil && page == .artwork && !paging
+    }
+
+    /// The pager, laid out for the full-width cover
+    private var coverLayout: Bool {
+        layout == .pager && (shape.measured || sizeClass == .compact)
+    }
+
+    /// The cover, still or moving, is on screen under the controls
+    private var coverShown: Bool {
+        coverLayout && page == .artwork && !paging
+    }
+
+    private var lyricPreviewShown: Bool {
+        coverShown && app.player.current?.isEpisode == false
     }
 
     private var lyricsShown: Bool {
@@ -189,11 +211,15 @@ struct NowPlayingScreen: View {
 
     private func artworkPage(_ track: Track, open: @escaping (PanelTab) -> Void) -> some View {
         VStack(spacing: 0) {
-            LargeArtwork(track: track, moves: layout != .pager, stillHidden: tallMotionShown)
+            LargeArtwork(track: track, moves: layout != .pager, stillHidden: coverShown)
                 .accessibilityAction(named: "Up next") { open(.upNext) }
                 .padding(.vertical, 12)
                 .padding(.horizontal, Self.padding)
-            controls(track, open: open)
+            if layout == .pager {
+                CoverControls(track: track, open: open)
+            } else {
+                controls(track, open: open)
+            }
         }
     }
 
@@ -285,17 +311,7 @@ private struct NowPlayingTopBar: View {
             IconButton(icon: .close, size: 40, iconSize: 22, colour: colour) { dismiss() }
                 .accessibilityLabel("Close")
             Spacer()
-            Menu {
-                ForEach(PlayerAction.allCases.filter { !app.playerButtons.contains($0) }, id: \.self) { item($0) }
-                TrackDownloadItem(track: track)
-                if track.isEpisode, track.showId != nil {
-                    let player = app.player
-                    Picker("Speed for this podcast", selection: Binding(get: { player.speed }, set: { player.setShowSpeed($0) })) {
-                        ForEach(Settings.speeds, id: \.self) { Text(verbatim: $0.formatted() + "×").tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                }
-            } label: {
+            PlayerMoreMenu(track: track, open: open) {
                 IconView(icon: .more, size: 22, colour: colour)
                     .frame(width: 40, height: 40)
                     .contentShape(Circle())
@@ -304,31 +320,6 @@ private struct NowPlayingTopBar: View {
         }
         .padding(.horizontal, NowPlayingScreen.padding - 8)
         .padding(.top, 12)
-    }
-
-    @ViewBuilder
-    private func item(_ action: PlayerAction) -> some View {
-        switch action {
-        case .sleepTimer: SleepTimerMenu(inMenu: true)
-        // A menu can't hold a route picker
-        case .airPlay: EmptyView()
-        case .lyrics: Button(action.name) { open(.lyrics) }
-        case .upNext: Button(action.name) { open(.upNext) }
-        case .saveToPlaylist: if app.isSignedIn { Button(action.name) { app.addToPlaylist(track) } }
-        case .pin: PinItem(card: Card(song: track))
-        case .bestPart: BestPartButton(inMenu: true)
-        case .goToArtist:
-            if track.isEpisode {
-                PodcastLink(episode: track)
-            } else {
-                Button(action.name) { app.openArtist(of: track) }.disabled(track.firstArtistId == nil)
-            }
-        case .goToAlbum:
-            if !track.isEpisode { Button(action.name) { app.openAlbum(of: track) }.disabled(track.album == nil) }
-        case .copyLink: Button(action.name) { app.copyLink(track.link) }
-        case .share: Button(action.name) { app.share(track.link, title: track.title) }
-        case .block: if let artist = track.artists.first { BlockItem(artist: artist) }
-        }
     }
 }
 
@@ -344,14 +335,14 @@ private struct TallMotion: View {
     /// The video has drawn, and fades in over its first frame only to hide the frame's lower resolution.
     @State private var drawn = false
 
-    private static let mask = LinearGradient(
+    fileprivate static let mask = LinearGradient(
         stops: [.init(color: .black, location: 0.6), .init(color: .clear, location: 1)],
         startPoint: .top,
         endPoint: .bottom
     )
 
     /// Shades the clip under the status bar and the top bar's light icons, as a bright clip would hide them.
-    private static let scrim = LinearGradient(colors: [.black.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom)
+    fileprivate static let scrim = LinearGradient(colors: [.black.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom)
 
     var body: some View {
         GeometryReader { space in
@@ -374,6 +365,27 @@ private struct TallMotion: View {
             .clipped()
             .overlay(alignment: .top) { Self.scrim.frame(height: 160) }
             .mask(Self.mask)
+        }
+        .ignoresSafeArea()
+        .opacity(active ? 1 : 0)
+        .animation(MotionArtworkView.fade, value: active)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// `TallMotion`'s picture for a song with no moving cover: the still, full width, fading into the background.
+private struct TallStill: View {
+    let url: String
+    let active: Bool
+
+    var body: some View {
+        GeometryReader { space in
+            ArtworkImage(url: url, edge: space.size.width, placeholder: false, pixelEdge: ImagePipeline.playerEdge)
+                .frame(width: space.size.width, height: min(space.size.width * 4 / 3, space.size.height * 0.62))
+                .clipped()
+                .overlay(alignment: .top) { TallMotion.scrim.frame(height: 160) }
+                .mask(TallMotion.mask)
         }
         .ignoresSafeArea()
         .opacity(active ? 1 : 0)
